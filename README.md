@@ -49,8 +49,3 @@ streamlit run dashboard/app.py
 - `POST /predict/duration` – previsão de duração (segundos)
 - `GET /predict/station_demand?...` – ranking de estações previstas para um horário
 - `GET /predict/spatial_map?...` – GeoJSON-like para o mapa
-
-## Próximos passos
-- Integrar **GBFS** (real-time) para rebalanceamento
-- Incluir **clima (NOAA)** como variável exógena
-- Otimização de redistribuição (VRP) com OR-Tools
