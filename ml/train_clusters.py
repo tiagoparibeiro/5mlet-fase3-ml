@@ -1,4 +1,3 @@
-# ml/train_clusters.py
 import os, json, joblib, numpy as np, pandas as pd
 from sqlalchemy import create_engine
 from sklearn.preprocessing import StandardScaler

@@ -1,0 +1,15 @@
+{
+  "feature_cols": [
+    "station_id",
+    "hour",
+    "dow",
+    "month",
+    "is_weekend",
+    "is_holiday_us",
+    "station_mean"
+  ],
+  "categorical_cols": [
+    "station_id"
+  ],
+  "model": "catboost"
+}

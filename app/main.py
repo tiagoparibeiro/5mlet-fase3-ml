@@ -1,25 +1,62 @@
 from fastapi import FastAPI, Query
 from pydantic import BaseModel
-import os, json
+import os, json, math
 import pandas as pd
+import numpy as np
 import joblib
 from sqlalchemy import create_engine
-import numpy as np
 
+# ===== Config DB =====
 DB_URL = "sqlite:///data/citibike.db"
 engine = create_engine(DB_URL)
 
-app = FastAPI(title="Citi Bike 2023 – ML API")
+app = FastAPI(title="Citi Bike 2023 – ML API (RF / XGB / CatBoost / Clusters)")
 
+# ======== Schemas ========
 class DurationRequest(BaseModel):
     start_hour: int
     is_weekend: int
-    rideable_type: str | None = None
+    rideable_type: str | None = None  # "classic_bike","electric_bike","docked_bike"
 
+class ClusterRequest(BaseModel):
+    duration_sec: float
+    hour: int
+    dow: int
+    is_weekend: int
+    member_casual: str | None = None  # "member" ou "casual"
+    rideable_type: str | None = None  # "classic_bike", "electric_bike", "docked_bike"
+    start_lat: float | None = None
+    start_lng: float | None = None
+    end_lat: float | None = None
+    end_lng: float | None = None
+
+# ======== Utils ========
+def _haversine_km(lat1, lon1, lat2, lon2):
+    if None in (lat1, lon1, lat2, lon2):
+        return 0.0
+    lat1, lon1, lat2, lon2 = map(math.radians, [lat1,lon1,lat2,lon2])
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    a = (math.sin(dlat/2)**2 + math.cos(lat1)*math.cos(lat2)*math.sin(dlon/2)**2)
+    c = 2 * math.asin(math.sqrt(a))
+    return 6371.0 * c
+
+def _load_cluster_artifacts():
+    if not (os.path.exists("ml/models/cluster_kmeans.pkl") and
+            os.path.exists("ml/models/cluster_scaler.pkl") and
+            os.path.exists("ml/feature_meta/cluster_meta.json")):
+        return None, None, None
+    kmeans = joblib.load("ml/models/cluster_kmeans.pkl")
+    scaler = joblib.load("ml/models/cluster_scaler.pkl")
+    meta = json.load(open("ml/feature_meta/cluster_meta.json"))
+    return kmeans, scaler, meta
+
+# ======== Health ========
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
+# ======== Trips time-series one-step ========
 @app.get("/predict/trips")
 def predict_trips(freq: str = Query("H", pattern="^(H|D)$"), horizon: int = 24):
     model_path = f"ml/models/trips_{freq}.pkl"
@@ -32,7 +69,6 @@ def predict_trips(freq: str = Query("H", pattern="^(H|D)$"), horizon: int = 24):
 
     with engine.connect() as con:
         df = pd.read_sql("SELECT started_at as ts FROM trips", con, parse_dates=["ts"])
-
     if df.empty:
         return {"error": "Sem dados na tabela trips."}
 
@@ -50,143 +86,136 @@ def predict_trips(freq: str = Query("H", pattern="^(H|D)$"), horizon: int = 24):
     y_hat = float(model.predict(last_X)[0])
     return {"freq": freq, "one_step_forecast": y_hat}
 
+# ======== Duration: RF vs XGB ========
 @app.post("/predict/duration")
-def predict_duration(req: DurationRequest):
-    model_path = "ml/models/duration.pkl"
-    meta_path = "ml/feature_meta/duration.json"
+def predict_duration(req: DurationRequest, model: str = Query(default="rf", pattern="^(rf|xgb)$")):
+    if model == "xgb":
+        model_path = "ml/models/duration_xgb.pkl"
+        meta_path  = "ml/feature_meta/duration_xgb.json"
+    else:
+        model_path = "ml/models/duration.pkl"
+        meta_path  = "ml/feature_meta/duration.json"
+
     if not os.path.exists(model_path):
-        return {"error": "Modelo de duração não encontrado. Treine primeiro."}
-    model = joblib.load(model_path)
+        return {"error": f"Modelo {model} não encontrado. Treine primeiro."}
+
+    m = joblib.load(model_path)
     meta = json.load(open(meta_path))
 
+    # Monta o vetor de features a partir do payload
     X = pd.DataFrame([{
-        "start_hour": req.start_hour,
+        "start_hour": req.start_hour,          # presente no RF
+        "hour": req.start_hour,                # presente no XGB
         "is_weekend": req.is_weekend,
         **{f"rideable_type_{v}": 1 if req.rideable_type==v else 0 for v in meta.get("rideable_types", [])}
     }])
-    pred = float(model.predict(X)[0])
-    return {"predicted_duration_seconds": pred}
 
-# ------- Spatial endpoints -------
+    # Alinha com as colunas esperadas pelo modelo
+    for c in meta.get("feature_cols", []):
+        if c not in X.columns:
+            X[c] = 0
+    X = X[meta.get("feature_cols", X.columns.tolist())]
+
+    pred = float(m.predict(X)[0])
+    return {"model": model, "predicted_duration_seconds": pred}
+
+# ======== Spatial: RF vs CatBoost ========
 @app.get("/predict/station_demand")
-def predict_station_demand(hour: int = 8, dow: int = 2, month: int = 6, is_weekend: int = 0, is_holiday_us: int = 0, top_n: int = 50):
-    from sqlalchemy import create_engine
-    import pandas as pd, joblib, json, os
-    engine = create_engine("sqlite:///data/citibike.db")
-
+def predict_station_demand(hour: int = 8, dow: int = 2, month: int = 6,
+                           is_weekend: int = 0, is_holiday_us: int = 0, top_n: int = 50,
+                           model: str = Query(default="rf", pattern="^(rf|catboost)$")):
     with engine.connect() as con:
-        # >>> inclui 'name'
         stations = pd.read_sql("SELECT station_id, lat, lng, name FROM stations", con)
-        stats = pd.read_sql("SELECT station_id, station_mean FROM station_stats", con)
+        stats    = pd.read_sql("SELECT station_id, station_mean FROM station_stats", con)
 
     if stations.empty:
         return {"error":"Stations table empty. Run pipelines/build_spatial_marts.py"}
 
     df = stations.merge(stats, on="station_id", how="left").fillna({"station_mean":0.0})
-    df["station_idx"], _ = pd.factorize(df["station_id"], sort=True)
     df["hour"] = hour; df["dow"] = dow; df["month"] = month
     df["is_weekend"] = is_weekend; df["is_holiday_us"] = is_holiday_us
 
-    if not os.path.exists("ml/models/spatial.pkl"):
-        return {"error":"Train spatial model first (python ml/train_spatial.py)"}
-
-    m = joblib.load("ml/models/spatial.pkl")
-    X = df[["station_idx","hour","dow","month","is_weekend","is_holiday_us","station_mean"]]
-    df["pred_count"] = m.predict(X)
+    if model == "catboost":
+        try:
+            from catboost import CatBoostRegressor
+        except Exception:
+            return {"error":"CatBoost não instalado. Instale catboost no requirements."}
+        model_path = "ml/models/spatial_catboost.cbm"
+        if not os.path.exists(model_path):
+            return {"error":"Treine o modelo CatBoost (python ml/train_spatial_catboost.py)"}
+        m = CatBoostRegressor()
+        m.load_model(model_path)
+        X = df[["station_id","hour","dow","month","is_weekend","is_holiday_us","station_mean"]]
+        df["pred_count"] = m.predict(X)
+    else:
+        model_path = "ml/models/spatial.pkl"
+        if not os.path.exists(model_path):
+            return {"error":"Treine o modelo RF (python ml/train_spatial.py)"}
+        m = joblib.load(model_path)
+        df["station_idx"], _ = pd.factorize(df["station_id"], sort=True)
+        X = df[["station_idx","hour","dow","month","is_weekend","is_holiday_us","station_mean"]]
+        df["pred_count"] = m.predict(X)
 
     out = df.sort_values("pred_count", ascending=False).head(top_n)
-    # >>> devolve também 'name'
     return out[["station_id","name","lat","lng","pred_count","station_mean"]].to_dict(orient="records")
 
-
 @app.get("/predict/spatial_map")
-def predict_spatial_map(hour: int = 8, dow: int = 2, month: int = 6, is_weekend: int = 0, is_holiday_us: int = 0):
-    from sqlalchemy import create_engine
-    import pandas as pd, joblib, json, os
-    engine = create_engine("sqlite:///data/citibike.db")
-
+def predict_spatial_map(hour: int = 8, dow: int = 2, month: int = 6,
+                        is_weekend: int = 0, is_holiday_us: int = 0,
+                        model: str = Query(default="rf", pattern="^(rf|catboost)$")):
     with engine.connect() as con:
-        # >>> inclui 'name'
         stations = pd.read_sql("SELECT station_id, lat, lng, name FROM stations", con)
-        stats = pd.read_sql("SELECT station_id, station_mean FROM station_stats", con)
+        stats    = pd.read_sql("SELECT station_id, station_mean FROM station_stats", con)
 
     if stations.empty:
         return {"type":"FeatureCollection","features":[]}
 
     df = stations.merge(stats, on="station_id", how="left").fillna({"station_mean":0.0})
-    df["station_idx"], _ = pd.factorize(df["station_id"], sort=True)
     df["hour"] = hour; df["dow"] = dow; df["month"] = month
     df["is_weekend"] = is_weekend; df["is_holiday_us"] = is_holiday_us
 
-    if not os.path.exists("ml/models/spatial.pkl"):
-        df["pred_count"] = df["station_mean"].fillna(0.0)
+    if model == "catboost":
+        try:
+            from catboost import CatBoostRegressor
+        except Exception:
+            return {"type":"FeatureCollection","features":[], "error":"CatBoost não instalado"}
+        model_path = "ml/models/spatial_catboost.cbm"
+        if not os.path.exists(model_path):
+            return {"type":"FeatureCollection","features":[], "error":"Treine spatial_catboost"}
+        m = CatBoostRegressor(); m.load_model(model_path)
+        X = df[["station_id","hour","dow","month","is_weekend","is_holiday_us","station_mean"]]
+        df["pred_count"] = m.predict(X)
     else:
-        m = joblib.load("ml/models/spatial.pkl")
+        model_path = "ml/models/spatial.pkl"
+        if not os.path.exists(model_path):
+            return {"type":"FeatureCollection","features":[], "error":"Treine spatial RF"}
+        m = joblib.load(model_path)
+        df["station_idx"], _ = pd.factorize(df["station_id"], sort=True)
         X = df[["station_idx","hour","dow","month","is_weekend","is_holiday_us","station_mean"]]
         df["pred_count"] = m.predict(X)
 
     feats = []
     for _, r in df.iterrows():
-        if pd.isna(r["lat"]) or pd.isna(r["lng"]):
-            continue
+        if pd.isna(r["lat"]) or pd.isna(r["lng"]): continue
         feats.append({
             "type":"Feature",
             "properties":{
                 "station_id": r["station_id"],
-                "name": (r["name"] or ""),          # <<< nome/“endereço”
+                "name": (r.get("name") or ""),
                 "pred_count": float(r["pred_count"]),
                 "station_mean": float(r.get("station_mean") or 0.0)
             },
-            "geometry":{
-                "type":"Point",
-                "coordinates":[float(r["lng"]), float(r["lat"])]
-            }
+            "geometry":{"type":"Point","coordinates":[float(r["lng"]), float(r["lat"])]}
         })
-    return {"type":"FeatureCollection","features":feats}
+    return {"type":"FeatureCollection","features":feats, "model": model}
 
-# --- CLUSTERS (perfis de uso) ---
-
-class ClusterRequest(BaseModel):
-    duration_sec: float
-    hour: int
-    dow: int
-    is_weekend: int
-    member_casual: str | None = None  # "member" ou "casual"
-    rideable_type: str | None = None  # "classic_bike", "electric_bike", "docked_bike"
-    start_lat: float | None = None
-    start_lng: float | None = None
-    end_lat: float | None = None
-    end_lng: float | None = None
-
-def _haversine_km(lat1, lon1, lat2, lon2):
-    if None in (lat1, lon1, lat2, lon2):
-        return 0.0
-    import math
-    lat1, lon1, lat2, lon2 = map(math.radians, [lat1,lon1,lat2,lon2])
-    dlat = lat2 - lat1
-    dlon = lon2 - lon1
-    a = (math.sin(dlat/2)**2
-         + math.cos(lat1)*math.cos(lat2)*math.sin(dlon/2)**2)
-    c = 2 * math.asin(math.sqrt(a))
-    return 6371.0 * c
-
-def _load_cluster_artifacts():
-    if not (os.path.exists("ml/models/cluster_kmeans.pkl") and
-            os.path.exists("ml/models/cluster_scaler.pkl") and
-            os.path.exists("ml/feature_meta/cluster_meta.json")):
-        return None, None, None
-    kmeans = joblib.load("ml/models/cluster_kmeans.pkl")
-    scaler = joblib.load("ml/models/cluster_scaler.pkl")
-    meta = json.load(open("ml/feature_meta/cluster_meta.json"))
-    return kmeans, scaler, meta
-
+# ======== Clusters ========
 @app.post("/cluster/predict")
 def cluster_predict(req: ClusterRequest):
     kmeans, scaler, meta = _load_cluster_artifacts()
     if kmeans is None:
         return {"error":"Treine os clusters primeiro: python ml/train_clusters.py"}
 
-    # montar o vetor de features na mesma ordem do treino
     feature_cols = meta["feature_cols"]
     hour_sin = np.sin(2*np.pi*req.hour/24.0)
     hour_cos = np.cos(2*np.pi*req.hour/24.0)
@@ -198,9 +227,9 @@ def cluster_predict(req: ClusterRequest):
         "hour_sin": hour_sin,
         "hour_cos": hour_cos,
         "dow": req.dow,
-        "is_weekend": req.is_weekend
+        "is_weekend": req.is_weekend,
     }
-    # one-hot compatíveis com o treino (se a coluna não existir, preenche 0)
+    # one-hot de categorias se existirem no meta
     for col in feature_cols:
         if col.startswith("member_casual_"):
             val = col.replace("member_casual_","")
@@ -209,12 +238,11 @@ def cluster_predict(req: ClusterRequest):
             val = col.replace("rideable_type_","")
             base[col] = 1 if req.rideable_type == val else 0
 
-    # garante todas as features
-    x = pd.DataFrame([{c: base.get(c, 0) for c in feature_cols}])
-    x_scaled = scaler.transform(x)
-    cluster_id = int(kmeans.predict(x_scaled)[0])
-    label_map = meta.get("cluster_label_map", {})
-    return {"cluster_id": cluster_id, "cluster_label": label_map.get(str(cluster_id), label_map.get(cluster_id))}
+    X = pd.DataFrame([{c: base.get(c, 0) for c in feature_cols}])
+    Xs = scaler.transform(X)
+    cid = int(kmeans.predict(Xs)[0])
+    lbl_map = meta.get("cluster_label_map", {})
+    return {"cluster_id": cid, "cluster_label": lbl_map.get(str(cid), lbl_map.get(cid, str(cid)))}
 
 @app.get("/cluster/summary")
 def cluster_summary(sample_size: int = 200000):
@@ -233,7 +261,6 @@ def cluster_summary(sample_size: int = 200000):
     if df.empty:
         return {"error":"Sem dados"}
 
-    # amostra para desempenho
     if len(df) > sample_size:
         df = df.sample(sample_size, random_state=42)
 
@@ -248,19 +275,17 @@ def cluster_summary(sample_size: int = 200000):
         cats.append(pd.get_dummies(df[col].astype("category"), prefix=col, drop_first=False))
     dfX = pd.concat([df.drop(columns=["member_casual","rideable_type"]), *cats], axis=1)
 
-    feature_cols = meta["feature_cols"]
-    for c in feature_cols:
-        if c not in dfX.columns:
-            dfX[c] = 0
-    X = dfX[feature_cols].fillna(0).astype(float)
+    feat = meta["feature_cols"]
+    for c in feat:
+        if c not in dfX.columns: dfX[c] = 0
+    X = dfX[feat].fillna(0).astype(float)
     Xs = scaler.transform(X)
     lbl = kmeans.predict(Xs)
 
     df["cluster_id"] = lbl
-    label_map = meta.get("cluster_label_map", {})
-    df["cluster_label"] = df["cluster_id"].map(lambda c: label_map.get(str(int(c)), label_map.get(int(c), str(c))))
+    lbl_map = meta.get("cluster_label_map", {})
+    df["cluster_label"] = df["cluster_id"].map(lambda c: lbl_map.get(str(int(c)), lbl_map.get(int(c), str(c))))
 
-    # resumo por cluster
     prof = df.groupby(["cluster_id","cluster_label"]).agg(
         n=("duration_sec","size"),
         avg_duration=("duration_sec","mean"),
@@ -270,7 +295,4 @@ def cluster_summary(sample_size: int = 200000):
     ).reset_index()
     prof["share"] = prof["n"] / prof["n"].sum()
 
-    return {
-        "profiles": prof.to_dict(orient="records"),
-        "total": int(len(df))
-    }
+    return {"profiles": prof.to_dict(orient="records"), "total": int(len(df))}
