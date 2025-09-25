@@ -10,6 +10,9 @@ Pipeline completo usando o dataset **NYC Citi Bike Ride Share System Data 2023**
 - **API (FastAPI)** de previsões
 - **Dashboard (Streamlit)** com série temporal e **mapa de demanda**
 
+## INFORMAÇÕES TÉCNICAS
+Para informações mais detalhadas, use a [Documentação](/DOCUMENTACAO.MD)
+
 ## Setup
 ```bash
 python -m venv .venv
