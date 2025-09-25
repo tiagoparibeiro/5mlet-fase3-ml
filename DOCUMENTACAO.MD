@@ -26,54 +26,85 @@ Script: `pipelines/build_spatial_marts.py`.
 
 ## 2. Modelos de Machine Learning
 
-### 🔹 a) Previsão temporal (viagens por hora/dia)
+### 🔹 a) Previsão temporal (RandomForestRegressor)
 - Script: `ml/train_timeseries.py`
-- Algoritmo: **RandomForestRegressor**
-- Features:
-  - `lag_1`, `lag_2`, `lag_24`
-  - `ma_3`, `ma_7`
-- Objetivo: prever **nº de viagens futuras**.
-- Frequências:
-  - `H` → visão horária (picos matinais/vespertinos).
-  - `D` → visão diária (sazonalidade semanal/anual).
+- Previsão de **nº de viagens** por hora/dia.
+- Features: lags (`lag_1`, `lag_24`), médias móveis (`ma_3`, `ma_7`), dow, mês.
+- **Uso**: planejamento de capacidade (picos de rush matinal/vespertino, fins de semana vs dias úteis).
 
 ---
 
-### 🔹 b) Previsão da duração da viagem
-- Script: `ml/train_duration.py`
-- Algoritmo: **RandomForestRegressor**
-- Features:
-  - `hour`, `is_weekend`
-  - One-hot de `rideable_type` e `member_casual`
-- Objetivo: prever **tempo de viagem esperado** (1–240 min).
-- Motivação:
-  - Mistura de variáveis categóricas e numéricas.
-  - Boa interpretabilidade das features.
+### 🔹 b) Previsão da duração da viagem (RandomForest + XGBoost)
+- **RandomForestRegressor**
+  - Baseline já implementado em `ml/train_duration.py`.
+  - Boa performance em variáveis tabulares mistas.
+
+- **XGBoost**
+  - Script: `ml/train_duration_xgb.py`
+  - Algoritmo de **gradient boosting** com árvores.
+  - Geralmente supera RandomForest em RMSE/MAE.
+  - Features usadas:
+    - Hora de início (`hour`)
+    - Fim de semana (`is_weekend`)
+    - Tipo de bike (`rideable_type`)
+    - Tipo de usuário (`member_casual`)
+  - **Vantagens**:
+    - Captura interações não lineares.
+    - Melhor performance em datasets grandes.
+    - Regularização contra overfitting.
+
+👉 **Objetivo**: prever **tempo de viagem esperado** (commute curto vs turístico longo).
 
 ---
 
-### 🔹 c) Previsão espacial (demanda por estação)
-- Script: `ml/train_spatial.py`
-- Algoritmo: **RandomForestRegressor**
-- Features:
-  - `station_idx` (fatorizado)
-  - `hour`, `dow`, `month`, `is_weekend`, `is_holiday_us`
-  - `station_mean` (baseline histórico)
-- Objetivo: prever **nº de viagens em cada estação** sob condições específicas.
-- Motivação:
-  - Captura diferenças entre estações sem precisar de um modelo por estação.
-  - Usa histórico como baseline (Mean) e ajusta via features.
+### 🔹 c) Previsão espacial (RandomForest + CatBoost)
+- **RandomForestRegressor**
+  - Baseline em `ml/train_spatial.py`.
+  - Precisa fatorizar `station_id`.
+
+- **CatBoostRegressor**
+  - Script: `ml/train_spatial_catboost.py`
+  - CatBoost trata **categóricas nativamente** (`station_id` como string).
+  - Features:
+    - Estação (`station_id`)
+    - Hora, dow, mês, fim de semana, feriado
+    - Média histórica (`station_mean`)
+  - **Vantagens**:
+    - Simplicidade (sem one-hot gigante).
+    - Melhor interpretação para variáveis categóricas de alta cardinalidade.
+    - Bom RMSE em demanda espacial.
+
+👉 **Objetivo**: prever **nº de viagens esperadas por estação** em diferentes condições.
+
+---
+
+### 🔹 d) Clusterização de perfis de uso (MiniBatchKMeans)
+- Script: `ml/train_clusters.py`
+- **Algoritmo padrão**: `MiniBatchKMeans`
+  - Amostragem automática (200k registros).
+  - Muito mais rápido que KMeans clássico em milhões de linhas.
+- Features usadas:
+  - `duration_sec`, `distance_km`
+  - `hour_sin`, `hour_cos` (cíclico)
+  - `dow`, `is_weekend`
+  - Tipo de usuário (`member_casual`)
+  - Tipo de bike (`rideable_type`)
+- **Heurística de nomeação dos clusters**:
+  - **Turístico**: viagens longas, finais de semana, horários variados.
+  - **Commuting**: dias úteis, horários de pico (7–9h, 17–19h).
+  - **Recreativo**: viagens curtas/moderadas, horários dispersos.
+
+👉 **Objetivo**: identificar **perfis de uso** → turistas vs moradores, commuting vs lazer.
 
 ---
 
 ## 3. API (FastAPI)
-Endpoints principais (`app/main.py`):
-- `GET /predict/trips?freq=H|D` → previsão de viagens (hora/dia).  
-- `POST /predict/duration` → previsão de duração da viagem.  
-- `GET /predict/station_demand` → ranking de estações com maior demanda prevista.  
-- `GET /predict/spatial_map` → GeoJSON para visualização no mapa.  
-
-Modelos e metadados são carregados de `ml/models/` e `ml/feature_meta/`.
+- Endpoints permitem escolher modelo:
+  - `/predict/duration?model=rf|xgb`
+  - `/predict/spatial_map?model=rf|catboost`
+- Clusters:
+  - `POST /cluster/predict` → retorna cluster (`turístico`, `commuting`, `recreativo`).
+  - `GET /cluster/summary` → resumo estatístico por cluster.
 
 ---
 
@@ -95,30 +126,38 @@ Script: `dashboard/app.py`.
     - `Nome` (endereço da estação)
     - `Previsão` (previsão do modelo)
     - `Média Histórica` (média histórica)
+- **Clusters**:
+  - Gráfico de pizza: participação por cluster.
+  - Tabela: métricas médias (duração, distância, % fim de semana, hora).
+  - Scatter: duração × distância (cores = clusters).
 
 ---
 
 ## 5. Interpretação dos resultados
 
 ### Pred
-- Saída do modelo de ML.
-- **Previsão do nº de viagens esperadas** para a estação/hora/mês/condições escolhidas.
+- Previsão do modelo treinado (XGBoost, CatBoost ou RF).
 
 ### Mean
-- Média histórica de viagens por estação (baseline).
-- Representa o “normal” de cada estação.
+- Baseline histórico (média por estação ou período).
 
-👉 Comparar `Previsão (pred)` vs `Média Histórica (mean)` ajuda a identificar:
-- Estações que terão **mais demanda do que o normal** (precisam de bikes extras).
-- Estações com **menos demanda do que o normal** (podem ceder bikes).
+### Cluster Labels
+- **Turístico**: viagem longa, fim de semana, uso casual.
+- **Commuting**: viagens curtas/médias, dias úteis, horários de pico.
+- **Recreativo**: viagens médias, horários dispersos.
 
 ---
 
-## 6. Motivação das escolhas técnicas
-- **RandomForestRegressor** em todos os modelos:
-  - Robusto a outliers.
-  - Funciona bem com variáveis categóricas (via one-hot ou fatorização).
-  - Bom equilíbrio entre performance e interpretabilidade.
+## 6. Por que essas escolhas?
+
+- **RandomForest**: 
+  - Baseline robusto, rápido de treinar, fácil de interpretar.
+- **XGBoost**: 
+  - Melhora performance em regressão tabular (duração).
+- **CatBoost**: 
+  - Excelente em categóricas de alta cardinalidade (`station_id`).
+- **MiniBatchKMeans**: 
+  - Rápido e escalável para milhões de viagens.
 - **SQLite**:
   - Banco leve, portátil e rápido para análise local.
 - **FastAPI**:
@@ -130,11 +169,12 @@ Script: `dashboard/app.py`.
 
 ---
 
-## 7. Resumo final
-O projeto integra **pipeline de ingestão e enriquecimento**, **marts de dados**, **modelos preditivos** e um **dashboard interativo**:
+## 7. Conclusão
+O projeto agora cobre:
+- **Previsão temporal**: quando vai ter pico de viagens.
+- **Previsão espacial**: onde vai faltar/sobrar bikes.
+- **Duração de viagens**: commuter vs turista.
+- **Clusterização de perfis**: segmentação em turístico, commuting e recreativo.
+- **API e Dashboard**: consumo em tempo real e visualização amigável.
 
-- **Temporal**: quando acontecem os picos de demanda.  
-- **Espacial**: onde as bikes vão faltar ou sobrar.  
-- **Duração**: quanto tempo duram as viagens (commuting vs recreativo).  
-
-É uma prova de conceito de um sistema analítico completo, útil para **operadores de bike sharing** planejarem redistribuição, capacidade e sustentabilidade.
+👉 É um ecossistema analítico completo, com múltiplos algoritmos (RF, XGBoost, CatBoost, KMeans) prontos para comparação e análise de cenários.

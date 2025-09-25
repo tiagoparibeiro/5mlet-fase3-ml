@@ -4,6 +4,7 @@ import os, json
 import pandas as pd
 import joblib
 from sqlalchemy import create_engine
+import numpy as np
 
 DB_URL = "sqlite:///data/citibike.db"
 engine = create_engine(DB_URL)
@@ -143,3 +144,133 @@ def predict_spatial_map(hour: int = 8, dow: int = 2, month: int = 6, is_weekend:
         })
     return {"type":"FeatureCollection","features":feats}
 
+# --- CLUSTERS (perfis de uso) ---
+
+class ClusterRequest(BaseModel):
+    duration_sec: float
+    hour: int
+    dow: int
+    is_weekend: int
+    member_casual: str | None = None  # "member" ou "casual"
+    rideable_type: str | None = None  # "classic_bike", "electric_bike", "docked_bike"
+    start_lat: float | None = None
+    start_lng: float | None = None
+    end_lat: float | None = None
+    end_lng: float | None = None
+
+def _haversine_km(lat1, lon1, lat2, lon2):
+    if None in (lat1, lon1, lat2, lon2):
+        return 0.0
+    import math
+    lat1, lon1, lat2, lon2 = map(math.radians, [lat1,lon1,lat2,lon2])
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    a = (math.sin(dlat/2)**2
+         + math.cos(lat1)*math.cos(lat2)*math.sin(dlon/2)**2)
+    c = 2 * math.asin(math.sqrt(a))
+    return 6371.0 * c
+
+def _load_cluster_artifacts():
+    if not (os.path.exists("ml/models/cluster_kmeans.pkl") and
+            os.path.exists("ml/models/cluster_scaler.pkl") and
+            os.path.exists("ml/feature_meta/cluster_meta.json")):
+        return None, None, None
+    kmeans = joblib.load("ml/models/cluster_kmeans.pkl")
+    scaler = joblib.load("ml/models/cluster_scaler.pkl")
+    meta = json.load(open("ml/feature_meta/cluster_meta.json"))
+    return kmeans, scaler, meta
+
+@app.post("/cluster/predict")
+def cluster_predict(req: ClusterRequest):
+    kmeans, scaler, meta = _load_cluster_artifacts()
+    if kmeans is None:
+        return {"error":"Treine os clusters primeiro: python ml/train_clusters.py"}
+
+    # montar o vetor de features na mesma ordem do treino
+    feature_cols = meta["feature_cols"]
+    hour_sin = np.sin(2*np.pi*req.hour/24.0)
+    hour_cos = np.cos(2*np.pi*req.hour/24.0)
+    distance_km = _haversine_km(req.start_lat, req.start_lng, req.end_lat, req.end_lng)
+
+    base = {
+        "duration_sec": req.duration_sec,
+        "distance_km": distance_km,
+        "hour_sin": hour_sin,
+        "hour_cos": hour_cos,
+        "dow": req.dow,
+        "is_weekend": req.is_weekend
+    }
+    # one-hot compatíveis com o treino (se a coluna não existir, preenche 0)
+    for col in feature_cols:
+        if col.startswith("member_casual_"):
+            val = col.replace("member_casual_","")
+            base[col] = 1 if req.member_casual == val else 0
+        elif col.startswith("rideable_type_"):
+            val = col.replace("rideable_type_","")
+            base[col] = 1 if req.rideable_type == val else 0
+
+    # garante todas as features
+    x = pd.DataFrame([{c: base.get(c, 0) for c in feature_cols}])
+    x_scaled = scaler.transform(x)
+    cluster_id = int(kmeans.predict(x_scaled)[0])
+    label_map = meta.get("cluster_label_map", {})
+    return {"cluster_id": cluster_id, "cluster_label": label_map.get(str(cluster_id), label_map.get(cluster_id))}
+
+@app.get("/cluster/summary")
+def cluster_summary(sample_size: int = 200000):
+    kmeans, scaler, meta = _load_cluster_artifacts()
+    if kmeans is None:
+        return {"error":"Treine os clusters primeiro: python ml/train_clusters.py"}
+
+    q = """
+    SELECT duration_sec, hour, dow, is_weekend, member_casual, rideable_type,
+           start_lat, start_lng, end_lat, end_lng, month
+    FROM trips
+    WHERE duration_sec BETWEEN 60 AND 14400
+    """
+    with engine.connect() as con:
+        df = pd.read_sql(q, con)
+    if df.empty:
+        return {"error":"Sem dados"}
+
+    # amostra para desempenho
+    if len(df) > sample_size:
+        df = df.sample(sample_size, random_state=42)
+
+    def haversine_km_np(s):
+        return _haversine_km(s["start_lat"], s["start_lng"], s["end_lat"], s["end_lng"])
+    df["distance_km"] = df.apply(haversine_km_np, axis=1)
+    df["hour_sin"] = np.sin(2*np.pi*df["hour"]/24)
+    df["hour_cos"] = np.cos(2*np.pi*df["hour"]/24)
+
+    cats = []
+    for col in ["member_casual","rideable_type"]:
+        cats.append(pd.get_dummies(df[col].astype("category"), prefix=col, drop_first=False))
+    dfX = pd.concat([df.drop(columns=["member_casual","rideable_type"]), *cats], axis=1)
+
+    feature_cols = meta["feature_cols"]
+    for c in feature_cols:
+        if c not in dfX.columns:
+            dfX[c] = 0
+    X = dfX[feature_cols].fillna(0).astype(float)
+    Xs = scaler.transform(X)
+    lbl = kmeans.predict(Xs)
+
+    df["cluster_id"] = lbl
+    label_map = meta.get("cluster_label_map", {})
+    df["cluster_label"] = df["cluster_id"].map(lambda c: label_map.get(str(int(c)), label_map.get(int(c), str(c))))
+
+    # resumo por cluster
+    prof = df.groupby(["cluster_id","cluster_label"]).agg(
+        n=("duration_sec","size"),
+        avg_duration=("duration_sec","mean"),
+        avg_distance=("distance_km","mean"),
+        weekend_rate=("is_weekend","mean"),
+        avg_hour=("hour","mean")
+    ).reset_index()
+    prof["share"] = prof["n"] / prof["n"].sum()
+
+    return {
+        "profiles": prof.to_dict(orient="records"),
+        "total": int(len(df))
+    }

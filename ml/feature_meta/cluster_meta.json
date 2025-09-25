@@ -1,0 +1,22 @@
+{
+  "feature_cols": [
+    "duration_sec",
+    "distance_km",
+    "hour_sin",
+    "hour_cos",
+    "dow",
+    "is_weekend",
+    "member_casual_casual",
+    "member_casual_member",
+    "rideable_type_classic_bike",
+    "rideable_type_docked_bike",
+    "rideable_type_electric_bike"
+  ],
+  "algorithm": "kmeans",
+  "n_clusters": 3,
+  "cluster_label_map": {
+    "0": "recreativo",
+    "1": "recreativo",
+    "2": "tur\u00edstico"
+  }
+}

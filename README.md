@@ -39,6 +39,7 @@ python ml/train_timeseries.py --freq H
 python ml/train_timeseries.py --freq D
 python ml/train_duration.py
 python ml/train_spatial.py
+python ml/train_clusters.py
 
 # 5) API
 uvicorn app.main:app --reload

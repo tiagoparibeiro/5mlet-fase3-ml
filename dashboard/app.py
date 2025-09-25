@@ -2,7 +2,8 @@ import streamlit as st, pandas as pd
 from sqlalchemy import create_engine
 import pydeck as pdk
 import requests
-import plotly.express as px  # <-- novo
+import plotly.express as px
+import json
 
 st.set_page_config(page_title="Citi Bike 2023 – ML", layout="wide")
 st.title("🚲 Citi Bike 2023 – Dashboard")
@@ -185,3 +186,115 @@ try:
             )
 except Exception as e:
     st.error(f"Erro ao carregar mapa: {e}")
+
+# --- Perfis de uso (clusters) ---
+
+
+st.markdown("---")
+st.subheader("Perfis de uso (clusters)")
+
+# Filtro por mês (opcional)
+meses = ["janeiro","fevereiro","março","abril","maio","junho",
+         "julho","agosto","setembro","outubro","novembro","dezembro"]
+mes_chosen = st.selectbox("Filtrar mês (clusters)", ["Todos"] + meses, index=0)
+
+# Busca resumo via API (rápido) e, opcionalmente, desenha amostra detalhada
+try:
+    import requests
+    resp = requests.get("http://127.0.0.1:8000/cluster/summary?sample_size=120000", timeout=20).json()
+    if "error" in resp:
+        st.info(resp["error"])
+    else:
+        profiles = pd.DataFrame(resp["profiles"])
+        colA, colB = st.columns(2)
+        with colA:
+            st.markdown("**Distribuição de clusters**")
+            fig_pie = px.pie(
+                profiles,
+                values="share",
+                names="cluster_label",
+                title="Participação por cluster",
+                hole=0.4
+            )
+            st.plotly_chart(fig_pie, use_container_width=True)
+
+        with colB:
+            st.markdown("**Resumo de métricas por cluster**")
+            prof_show = profiles[["cluster_label","n","share","avg_duration","avg_distance","weekend_rate","avg_hour"]].copy()
+            prof_show["share"] = (prof_show["share"]*100).round(1).astype(str)+"%"
+            prof_show["avg_duration"] = prof_show["avg_duration"].round(0).astype(int)
+            prof_show["avg_distance"] = prof_show["avg_distance"].round(2)
+            prof_show["weekend_rate"] = (prof_show["weekend_rate"]*100).round(1).astype(str)+"%"
+            prof_show["avg_hour"] = prof_show["avg_hour"].round(1)
+            st.dataframe(prof_show.rename(columns={
+                "cluster_label":"Cluster",
+                "n":"# amostras",
+                "share":"% do total",
+                "avg_duration":"Duração média (s)",
+                "avg_distance":"Distância média (km)",
+                "weekend_rate":"% fim de semana",
+                "avg_hour":"Hora média"
+            }), use_container_width=True)
+
+        # (Opcional) carregar uma amostra detalhada para scatter
+        # Para manter simples e offline da API, vamos ler direto do DB e aplicar o modelo salvo
+        import os, joblib, numpy as np
+        from sqlalchemy import create_engine
+        engine = create_engine("sqlite:///data/citibike.db")
+        q = """
+        SELECT duration_sec, hour, dow, is_weekend, member_casual, rideable_type,
+               start_lat, start_lng, end_lat, end_lng, month
+        FROM trips
+        WHERE duration_sec BETWEEN 60 AND 14400
+        """
+        df = pd.read_sql(q, engine)
+        if mes_chosen != "Todos":
+            df = df[df["month"] == (meses.index(mes_chosen)+1)]
+        if len(df) > 20000:
+            df = df.sample(20000, random_state=42)
+
+        def haversine_km(lat1, lon1, lat2, lon2):
+            import numpy as np
+            lat1, lon1, lat2, lon2 = map(np.radians, [lat1,lon1,lat2,lon2])
+            dlat = lat2 - lat1
+            dlon = lon2 - lon1
+            a = np.sin(dlat/2.0)**2 + np.cos(lat1)*np.cos(lat2)*np.sin(dlon/2.0)**2
+            c = 2 * np.arcsin(np.sqrt(a))
+            return 6371.0 * c
+        df["distance_km"] = haversine_km(df["start_lat"],df["start_lng"],df["end_lat"],df["end_lng"])
+
+        df["hour_sin"] = np.sin(2*np.pi*df["hour"]/24)
+        df["hour_cos"] = np.cos(2*np.pi*df["hour"]/24)
+
+        cats = []
+        for col in ["member_casual","rideable_type"]:
+            cats.append(pd.get_dummies(df[col].astype("category"), prefix=col, drop_first=False))
+        dfX = pd.concat([df.drop(columns=["member_casual","rideable_type"]), *cats], axis=1)
+
+        meta = json.load(open("ml/feature_meta/cluster_meta.json"))
+        scaler = joblib.load("ml/models/cluster_scaler.pkl")
+        kmeans = joblib.load("ml/models/cluster_kmeans.pkl")
+
+        for c in meta["feature_cols"]:
+            if c not in dfX.columns:
+                dfX[c] = 0
+        X = dfX[meta["feature_cols"]].fillna(0).astype(float)
+        Xs = scaler.transform(X)
+        df["cluster_id"] = kmeans.predict(Xs)
+        label_map = meta.get("cluster_label_map", {})
+        df["cluster_label"] = df["cluster_id"].map(lambda c: label_map.get(str(int(c)), label_map.get(int(c), str(c))))
+
+        st.markdown("**Dispersão: duração × distância (colorido por cluster)**")
+        fig_sc = px.scatter(
+            df,
+            x="distance_km",
+            y="duration_sec",
+            color="cluster_label",
+            opacity=0.6,
+            labels={"distance_km":"Distância (km)","duration_sec":"Duração (s)","cluster_label":"Cluster"},
+            hover_data=["hour","dow","is_weekend"]
+        )
+        st.plotly_chart(fig_sc, use_container_width=True)
+
+except Exception as e:
+    st.error(f"Erro na seção de clusters: {e}")
