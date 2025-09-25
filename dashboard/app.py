@@ -177,9 +177,9 @@ try:
         with st.expander("O que significam Pred e Mean?"):
             st.markdown(
                 """
-                **Pred** = **previsão** do **nº de viagens** para esta estação nas condições escolhidas
+                **nPrevisão - Pred** = **previsão** do **nº de viagens** para esta estação nas condições escolhidas
                 (hora, dia da semana, mês, fim de semana, feriado).  
-                **Mean** = **média histórica** de viagens por hora da estação (baseline) calculada
+                **Média Histórica - Mean** = **média histórica** de viagens por hora da estação (baseline) calculada
                 sobre o seu histórico agregado.
                 """
             )
