@@ -1,0 +1,35 @@
+{
+  "model": "RandomForestRegressor",
+  "best_params": {
+    "n_estimators": 500,
+    "min_samples_split": 10,
+    "min_samples_leaf": 1,
+    "max_features": 0.7,
+    "max_depth": 12,
+    "bootstrap": false
+  },
+  "cv_rmse_mean": 488.28476994578267,
+  "holdout": {
+    "rmse": 444.7735907287179,
+    "mae": 326.3331599649691,
+    "baseline_naive_rmse": 683.4822292835995,
+    "baseline_ma7_rmse": 584.6507751535196
+  },
+  "features": [
+    "lag_1",
+    "lag_2",
+    "lag_7",
+    "lag_14",
+    "ma_3",
+    "ma_7",
+    "ma_14",
+    "dow",
+    "week",
+    "month",
+    "day",
+    "dow_sin",
+    "dow_cos",
+    "month_sin",
+    "month_cos"
+  ]
+}

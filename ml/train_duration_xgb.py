@@ -1,3 +1,4 @@
+#OK
 import os, json, joblib, pandas as pd, numpy as np
 from sqlalchemy import create_engine
 from sklearn.model_selection import train_test_split
@@ -66,7 +67,6 @@ os.makedirs(os.path.join(PROJECT_ROOT, "ml","feature_meta"), exist_ok=True)
 joblib.dump(model, os.path.join(PROJECT_ROOT, "ml","models","duration_xgb.pkl"))
 
 rideable_types = [c.replace("rideable_type_","") for c in X.columns if c.startswith("rideable_type_")]
-meta = {"rideable_types": rideable_types, "feature_cols": X.columns.tolist(), "model":"xgboost"}
-json.dump(meta, open(os.path.join(PROJECT_ROOT, "ml","feature_meta","duration_xgb.json"), "w"), indent=2)
-
-print("OK: ml/models/duration_xgb.pkl")
+# após treinar e antes de salvar o modelo
+meta = {"feature_cols": list(X.columns)}
+json.dump(meta, open("ml/models/duration_meta.json","w"), indent=2)

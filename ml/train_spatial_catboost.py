@@ -3,6 +3,7 @@ from sqlalchemy import create_engine
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_squared_error
 from math import sqrt
+import numpy as np
 from catboost import CatBoostRegressor, Pool
 import joblib
 
@@ -53,7 +54,7 @@ model = CatBoostRegressor(
 model.fit(train_pool, eval_set=val_pool, use_best_model=True)
 
 pred = model.predict(val_pool)
-rmse = sqrt(mean_squared_error(y_val, pred))
+rmse = np.sqrt(mean_squared_error(y_val, pred))
 print(f"[CatBoost] Spatial demand RMSE={rmse:.2f} trips")
 
 os.makedirs(os.path.join(PROJECT_ROOT, "ml","models"), exist_ok=True)

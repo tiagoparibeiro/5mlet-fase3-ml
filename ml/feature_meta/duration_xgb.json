@@ -1,17 +1,1 @@
-{
-  "rideable_types": [
-    "classic_bike",
-    "docked_bike",
-    "electric_bike"
-  ],
-  "feature_cols": [
-    "hour",
-    "is_weekend",
-    "rideable_type_classic_bike",
-    "rideable_type_docked_bike",
-    "rideable_type_electric_bike",
-    "member_casual_casual",
-    "member_casual_member"
-  ],
-  "model": "xgboost"
-}
+{"feature_cols": ["hour", "dow", "is_weekend", "distance_km", "rideable_type_classic_bike", "rideable_type_docked_bike", "rideable_type_electric_bike", "member_casual_casual", "member_casual_member"]}

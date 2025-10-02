@@ -5,6 +5,7 @@ import requests, json
 import plotly.express as px
 import numpy as np
 import os, joblib
+import umap
 
 st.set_page_config(page_title="Citi Bike 2023 – ML", layout="wide")
 st.title("🚲 Citi Bike 2023 – Dashboard")
@@ -342,3 +343,139 @@ try:
 
 except Exception as e:
     st.error(f"Erro na seção de clusters: {e}")
+
+# ==== Separabilidade de Clusters (silhouette, PCA/UMAP) ====
+st.markdown("---")
+st.subheader("Separabilidade de Clusters")
+
+from sklearn.metrics import silhouette_samples, silhouette_score
+from sklearn.decomposition import PCA
+import joblib, json
+
+@st.cache_resource(show_spinner=False)
+def _load_cluster_artifacts():
+    meta = json.load(open("ml/feature_meta/cluster_meta.json"))
+    scaler = joblib.load("ml/models/cluster_scaler.pkl")
+    kmeans = joblib.load("ml/models/cluster_kmeans.pkl")
+    return meta, scaler, kmeans
+
+@st.cache_data(show_spinner=True)
+def _sample_trips_for_sep(limit_rows=120_000):
+    q = f"""
+    SELECT duration_sec, hour, dow, is_weekend, member_casual, rideable_type,
+           start_lat, start_lng, end_lat, end_lng, month
+    FROM trips
+    WHERE duration_sec BETWEEN 60 AND 14400
+    ORDER BY RANDOM()
+    LIMIT {int(limit_rows)}
+    """
+    with engine.connect() as con:
+        return pd.read_sql(q, con)
+
+def _haversine_km(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = map(np.radians, [lat1,lon1,lat2,lon2])
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    a = np.sin(dlat/2.0)**2 + np.cos(lat1)*np.cos(lat2)*np.sin(dlon/2.0)**2
+    c = 2 * np.arcsin(np.sqrt(a))
+    return 6371.0 * c
+
+@st.cache_data(show_spinner=True)
+def _compute_sep_artifacts(sample_rows=80000, use_umap=False):
+    meta, scaler, kmeans = _load_cluster_artifacts()
+    df = _sample_trips_for_sep(limit_rows=sample_rows)
+    if df.empty:
+        return None, None, None, None, None
+
+    # Features iguais ao treino
+    df = df.copy()
+    df["distance_km"] = _haversine_km(df["start_lat"],df["start_lng"],df["end_lat"],df["end_lng"]).fillna(0)
+    df["hour_sin"] = np.sin(2*np.pi*df["hour"]/24)
+    df["hour_cos"] = np.cos(2*np.pi*df["hour"]/24)
+    cats = []
+    for col in ["member_casual","rideable_type"]:
+        cats.append(pd.get_dummies(df[col].astype("category"), prefix=col, drop_first=False))
+    dff = pd.concat([df.drop(columns=["member_casual","rideable_type"]), *cats], axis=1)
+
+    # Alinha colunas ao treino de clusters
+    feat_cols = meta["feature_cols"]
+    for c in feat_cols:
+        if c not in dff.columns:
+            dff[c] = 0
+    X = dff[feat_cols].fillna(0).astype(float)
+
+    # Escala + clusters
+    Xs = scaler.transform(X)
+    labels = kmeans.predict(Xs)
+    label_map = meta.get("cluster_label_map", {})
+    cluster_label = pd.Series(labels).map(lambda c: label_map.get(str(int(c)), label_map.get(int(c), str(c)))).values
+
+    # df_sil: silhouette por ponto
+    sil_vals = silhouette_samples(Xs, labels)
+    df_sil = pd.DataFrame({
+        "silhouette": sil_vals,
+        "cluster_id": labels,
+        "cluster_label": cluster_label
+    })
+
+    # PCA 2D
+    pca = PCA(n_components=2, random_state=42)
+    emb = pca.fit_transform(Xs)
+    df_pca = pd.DataFrame({
+        "pca1": emb[:,0],
+        "pca2": emb[:,1],
+        "cluster_label": cluster_label,
+        "duration_sec": df["duration_sec"].values,
+        "distance_km": df["distance_km"].values,
+        "hour": df["hour"].values,
+        "dow": df["dow"].values,
+        "is_weekend": df["is_weekend"].values
+    })
+
+    # UMAP 2D (opcional)
+    df_umap = None
+    if use_umap:
+        try:
+            
+            reducer = umap.UMAP(n_components=2, random_state=42, n_neighbors=30, min_dist=0.1)
+            emb_u = reducer.fit_transform(Xs)
+            df_umap = pd.DataFrame({
+                "u1": emb_u[:,0],
+                "u2": emb_u[:,1],
+                "cluster_label": cluster_label,
+                "duration_sec": df["duration_sec"].values,
+                "distance_km": df["distance_km"].values,
+                "hour": df["hour"].values,
+                "dow": df["dow"].values,
+                "is_weekend": df["is_weekend"].values
+            })
+        except Exception:
+            df_umap = None
+
+    # Métricas globais (apenas para exibir)
+    sil_mean = float(silhouette_score(Xs, labels))
+    return df_sil, df_pca, df_umap, float(sil_mean), int(len(df))
+
+
+with st.expander("🔎 Distribuição de features"):
+    feat = st.selectbox("Selecione a feature numérica", ["duration_sec","distance_km","hour"], index=0)
+    color_by = st.selectbox("Colorir por", ["member_casual","rideable_type","is_weekend_label"], index=0)
+
+    # puxar do SQLite rapidamente (pode reaproveitar funções do script)
+    import numpy as np, pandas as pd
+    from sqlalchemy import create_engine as _eng
+    engine2 = _eng("sqlite:///data/citibike.db")
+    q = "SELECT duration_sec, hour, dow, month, is_weekend, member_casual, rideable_type, start_lat, start_lng, end_lat, end_lng FROM trips LIMIT 200000"
+    dfx = pd.read_sql(q, engine2)
+    # calc distância e labels (mesmo que no script)
+    def _hav(a,b,c,d):
+        a,b,c,d = map(np.radians,[a,b,c,d]); da=c-a; db=d-b
+        A=np.sin(da/2)**2 + np.cos(a)*np.cos(c)*np.sin(db/2)**2
+        return 6371*2*np.arcsin(np.sqrt(A))
+    dfx["distance_km"]=_hav(dfx["start_lat"],dfx["start_lng"],dfx["end_lat"],dfx["end_lng"]).fillna(0)
+    dfx["is_weekend_label"]=dfx["is_weekend"].map({0:"não",1:"sim"})
+
+    import plotly.express as px
+    fig = px.histogram(dfx, x=feat, color=color_by, nbins=60, marginal="rug", opacity=0.8)
+    fig.update_layout(margin=dict(l=10,r=10,t=10,b=10))
+    st.plotly_chart(fig, use_container_width=True)

@@ -1,68 +1,113 @@
-import os, json, joblib, pandas as pd, numpy as np
+# ml/train_duration.py
+import os, json, joblib, numpy as np, pandas as pd
 from sqlalchemy import create_engine
-from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import train_test_split
-from sklearn.metrics import mean_absolute_error, r2_score
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_squared_error, mean_absolute_error
+from math import sqrt
 
+# ===============================
+# 1. Conexão com banco SQLite
+# ===============================
 engine = create_engine("sqlite:///data/citibike.db")
-
-# Seleciona apenas o que precisamos para o modelo e para o endpoint atual
 with engine.connect() as con:
-    df = pd.read_sql(
-        """
-        SELECT
+    df = pd.read_sql("""
+        SELECT 
             duration_sec,
-            rideable_type,
-            member_casual,
-            hour,
-            is_weekend
+            start_lat, start_lng,
+            end_lat, end_lng,
+            hour, dow, is_weekend,
+            rideable_type, member_casual
         FROM trips
-        WHERE duration_sec > 60 AND duration_sec < 14400
-        """,
-        con
-    )
+        WHERE duration_sec BETWEEN 60 AND 7200
+    """, con)
 
 if df.empty:
-    raise SystemExit("Sem dados. Rode pipelines/load_to_sqlite.py.")
+    raise SystemExit("Sem dados de viagens. Rode o pipeline antes.")
 
-# Garantir tipos numéricos em hora/fim de semana
-df["hour"] = pd.to_numeric(df["hour"], errors="coerce")
-df["is_weekend"] = pd.to_numeric(df["is_weekend"], errors="coerce").fillna(0).astype(int)
+# ===============================
+# 2. Feature Engineering
+# ===============================
+# Distância Haversine (km)
+def haversine_km(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = map(np.radians, [lat1,lon1,lat2,lon2])
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    a = np.sin(dlat/2.0)**2 + np.cos(lat1)*np.cos(lat2)*np.sin(dlon/2.0)**2
+    c = 2 * np.arcsin(np.sqrt(a))
+    return 6371.0 * c
 
-# One-hot para categorias usadas pelo endpoint
-dummies = []
-for col in ["rideable_type", "member_casual"]:
-    dummies.append(pd.get_dummies(df[col].astype("category"), prefix=col, drop_first=False))
+df["distance_km"] = haversine_km(
+    df["start_lat"], df["start_lng"],
+    df["end_lat"], df["end_lng"]
+).fillna(0)
 
-df = pd.concat([df.drop(columns=["rideable_type", "member_casual"]), *dummies], axis=1)
+# One-hot encoding para variáveis categóricas
+df = pd.get_dummies(df, columns=["rideable_type", "member_casual"], drop_first=False)
 
-# Remove linhas sem alvo/feature válidos
-df = df.dropna(subset=["duration_sec", "hour"])
+# ===============================
+# 3. Definição de X e y
+# ===============================
+feature_cols = [
+    "hour", "dow", "is_weekend",
+    "distance_km"
+] + [c for c in df.columns if c.startswith("rideable_type_") or c.startswith("member_casual_")]
 
-X = df.drop(columns=["duration_sec"])
+X = df[feature_cols]
 y = df["duration_sec"]
 
-# Split e treino
+# ===============================
+# 4. Split treino/teste
+# ===============================
 X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42
+    X, y, test_size=0.2, random_state=42, shuffle=True
 )
 
-m = RandomForestRegressor(n_estimators=400, random_state=42, n_jobs=-1)
-m.fit(X_train, y_train)
-pred = m.predict(X_test)
+# ===============================
+# 5. Treinamento - Random Forest
+# ===============================
+rf = RandomForestRegressor(
+    n_estimators=400,
+    max_depth=None,
+    random_state=42,
+    n_jobs=-1
+)
+rf.fit(X_train, y_train)
+rf_pred = rf.predict(X_test)
 
-mae = mean_absolute_error(y_test, pred)
-r2 = r2_score(y_test, pred)
-print(f"MAE={mae:.1f}s  R2={r2:.3f}")
+rf_rmse = sqrt(mean_squared_error(y_test, rf_pred))
+rf_mae = mean_absolute_error(y_test, rf_pred)
+print(f"[RF] RMSE={rf_rmse:.2f} | MAE={rf_mae:.2f} | n_test={len(y_test)}")
 
-# Salva modelo e metadados para o endpoint
 os.makedirs("ml/models", exist_ok=True)
 os.makedirs("ml/feature_meta", exist_ok=True)
-joblib.dump(m, "ml/models/duration.pkl")
+joblib.dump(rf, "ml/models/duration_rf.pkl")
+json.dump({"feature_cols": feature_cols}, open("ml/feature_meta/duration_rf.json","w"))
+print("Modelo RF salvo.")
 
-rideable_types = [c.replace("rideable_type_", "") for c in X.columns if c.startswith("rideable_type_")]
-meta = {"rideable_types": rideable_types, "feature_cols": X.columns.tolist()}
-with open("ml/feature_meta/duration.json", "w") as f:
-    json.dump(meta, f, indent=2)
+# ===============================
+# 6. Treinamento - XGBoost
+# ===============================
+try:
+    from xgboost import XGBRegressor
+    xgb = XGBRegressor(
+        n_estimators=600,
+        learning_rate=0.05,
+        max_depth=8,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        random_state=42,
+        n_jobs=-1
+    )
+    xgb.fit(X_train, y_train)
+    xgb_pred = xgb.predict(X_test)
 
-print("Modelo de duração salvo em ml/models/duration.pkl")
+    xgb_rmse = sqrt(mean_squared_error(y_test, xgb_pred))
+    xgb_mae = mean_absolute_error(y_test, xgb_pred)
+    print(f"[XGB] RMSE={xgb_rmse:.2f} | MAE={xgb_mae:.2f} | n_test={len(y_test)}")
+
+    joblib.dump(xgb, "ml/models/duration_xgb.pkl")
+    json.dump({"feature_cols": feature_cols}, open("ml/feature_meta/duration_xgb.json","w"))
+    print("Modelo XGB salvo.")
+except ImportError:
+    print("XGBoost não instalado — pulei modelo XGB.")

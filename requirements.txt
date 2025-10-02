@@ -16,3 +16,5 @@ pydeck
 plotly
 xgboost
 catboost
+kaleido
+umap

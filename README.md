@@ -43,10 +43,19 @@ python ml/train_clusters.py
 python ml/train_duration_xgb.py
 python ml/train_spatial_catboost.py
 
-# 5) API
+# 5) Valide os modelos
+python ml/validate_models.py
+
+# 6) Gere os gráficos
+python ml/plots/separability_clusters.py
+python ml/plots/feature_distributions.py
+python ml/plots/feature_importance_and_correlation.py
+python ml/plots/spatial_roc.py
+
+# 7) API
 uvicorn app.main:app --reload
 
-# 6) Dashboard
+# 8) Dashboard
 streamlit run dashboard/app.py
 ```
 
