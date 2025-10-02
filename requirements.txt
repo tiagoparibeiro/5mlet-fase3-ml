@@ -14,3 +14,7 @@ streamlit
 pyarrow
 pydeck
 plotly
+xgboost
+catboost
+kaleido
+umap

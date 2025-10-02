@@ -1,0 +1,92 @@
+{
+  "duration": {
+    "native_top15": [
+      {
+        "feature": "rideable_type_docked_bike",
+        "importance": 0.6430108547210693
+      },
+      {
+        "feature": "rideable_type_electric_bike",
+        "importance": 0.26683178544044495
+      },
+      {
+        "feature": "member_casual_member",
+        "importance": 0.041458550840616226
+      },
+      {
+        "feature": "is_weekend",
+        "importance": 0.02178828790783882
+      },
+      {
+        "feature": "hour",
+        "importance": 0.014265595935285091
+      },
+      {
+        "feature": "member_casual_casual",
+        "importance": 0.006581042427569628
+      },
+      {
+        "feature": "rideable_type_classic_bike",
+        "importance": 0.006063883658498526
+      }
+    ],
+    "permutation_top15": null
+  },
+  "spatial": {
+    "error": "no_spatial_marts"
+  },
+  "temporal": {
+    "native_top15": [
+      {
+        "feature": "ma_3",
+        "importance": 0.6046862601888126
+      },
+      {
+        "feature": "ma_7",
+        "importance": 0.2170861431831168
+      },
+      {
+        "feature": "lag_1",
+        "importance": 0.10821074204150792
+      },
+      {
+        "feature": "lag_7",
+        "importance": 0.0369975262797312
+      },
+      {
+        "feature": "dow",
+        "importance": 0.024623908767721893
+      },
+      {
+        "feature": "month",
+        "importance": 0.008395419539109612
+      }
+    ],
+    "permutation_top15": [
+      {
+        "feature": "ma_3",
+        "importance": 1.3294369608070005
+      },
+      {
+        "feature": "ma_7",
+        "importance": 0.12838641701381992
+      },
+      {
+        "feature": "lag_1",
+        "importance": 0.07688989237188433
+      },
+      {
+        "feature": "dow",
+        "importance": 0.04938556378685878
+      },
+      {
+        "feature": "lag_7",
+        "importance": 0.016872445517721907
+      },
+      {
+        "feature": "month",
+        "importance": -1.3877787807814457e-17
+      }
+    ]
+  }
+}

@@ -1,0 +1,1 @@
+{"feature_cols": ["hour", "dow", "is_weekend", "distance_km", "rideable_type_classic_bike", "rideable_type_docked_bike", "rideable_type_electric_bike", "member_casual_casual", "member_casual_member"]}

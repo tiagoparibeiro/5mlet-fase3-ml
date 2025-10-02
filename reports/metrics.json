@@ -1,0 +1,17 @@
+{
+  "temporal": {
+    "error": "The feature names should match those that were passed during fit.\nFeature names seen at fit time, yet now missing:\n- day\n- dow_cos\n- dow_sin\n- lag_14\n- lag_2\n- ...\n"
+  },
+  "duration": {
+    "error": "feature_names mismatch: ['hour', 'is_weekend', 'rideable_type_classic_bike', 'rideable_type_docked_bike', 'rideable_type_electric_bike', 'member_casual_casual', 'member_casual_member'] ['hour', 'is_weekend', 'member_casual_casual', 'member_casual_member', 'rideable_type_classic_bike', 'rideable_type_docked_bike', 'rideable_type_electric_bike']"
+  },
+  "spatial": {
+    "error": "no_spatial_marts"
+  },
+  "clusters": {
+    "silhouette": 0.271526998846631,
+    "calinski_harabasz": 6490.132458405071,
+    "davies_bouldin": 1.4470595012193268,
+    "n_test": 30000
+  }
+}
