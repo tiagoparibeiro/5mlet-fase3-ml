@@ -36,7 +36,7 @@ python pipelines/load_to_sqlite.py --chunksize 200000
 python pipelines/build_spatial_marts.py
 
 # 4) Gerar amostras e pré-processar dados para dashboards e modelos
-python pipelines/preprocess.py --sample-size 100000
+python pipelines/preprocess.py --sample_size 100000
 
 # 5) Treinar modelos
 python ml/train_timeseries.py --freq H
