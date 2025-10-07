@@ -12,6 +12,7 @@ st.title("🚲 Citi Bike 2023 – Dashboard")
 
 engine = create_engine("sqlite:///data/citibike.db")
 
+
 @st.cache_data(show_spinner=False)
 def load_series(freq):
     with engine.connect() as con:
@@ -22,9 +23,10 @@ def load_series(freq):
     s["dow"] = s.index.dayofweek
     if freq == "H":
         s["hour"] = s.index.hour
-    ordem_dias = ["segunda","terça","quarta","quinta","sexta","sábado","domingo"]
+    ordem_dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
     s["weekday_name"] = s["dow"].map(dict(enumerate(ordem_dias)))
     return s
+
 
 # ==== Seletor de visão ====
 freq_label = st.radio("Visão", ["Visão diária", "Visão por hora"], horizontal=True, key="vision_radio")
@@ -43,13 +45,13 @@ else:
         st.subheader("Série temporal (interativa)")
         df_plot = series.reset_index().rename(columns={"ts": "tempo"})
         hover = {"count": True, "weekday_name": True}
-        if "hour" in df_plot.columns: 
+        if "hour" in df_plot.columns:
             hover["hour"] = True
         fig_ts = px.line(
             df_plot, x="tempo", y="count", hover_data=hover,
-            labels={"tempo":"Tempo","count":"Viagens","weekday_name":"Dia da semana","hour":"Hora"},
+            labels={"tempo": "Tempo", "count": "Viagens", "weekday_name": "Dia da semana", "hour": "Hora"},
         )
-        fig_ts.update_layout(margin=dict(l=10,r=10,t=10,b=10), hovermode="x unified")
+        fig_ts.update_layout(margin=dict(l=10, r=10, t=10, b=10), hovermode="x unified")
         st.plotly_chart(fig_ts, use_container_width=True)
 
     # Média por dia da semana (interativa) — seletor de meses com "Todos"
@@ -57,9 +59,9 @@ else:
         st.subheader("Média por dia da semana (interativa)")
 
         # Listas de rótulos
-        ordem_dias = ["segunda","terça","quarta","quinta","sexta","sábado","domingo"]
-        meses = ["janeiro","fevereiro","março","abril","maio","junho",
-                 "julho","agosto","setembro","outubro","novembro","dezembro"]
+        ordem_dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+        meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                 "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 
         # Garante coluna month na série
         if "month" not in series.columns:
@@ -68,7 +70,7 @@ else:
 
         # Nome do mês
         series_plot = series.copy()
-        series_plot["month_name"] = series_plot["month"].map(dict(zip(range(1,13), meses)))
+        series_plot["month_name"] = series_plot["month"].map(dict(zip(range(1, 13), meses)))
 
         # 🔹 seletor com "Todos" + meses
         mes_escolhido = st.selectbox(
@@ -93,7 +95,7 @@ else:
         # Ordenações categóricas
         agg["weekday_name"] = pd.Categorical(agg["weekday_name"], categories=ordem_dias, ordered=True)
         agg["month_name"] = pd.Categorical(agg["month_name"], categories=meses, ordered=True)
-        agg = agg.sort_values(["weekday_name","month_name"])
+        agg = agg.sort_values(["weekday_name", "month_name"])
 
         # Gráfico: sempre empilhado
         fig_dow = px.bar(
@@ -107,17 +109,15 @@ else:
                 "count": "Média de viagens",
                 "month_name": "Mês",
             },
-            hover_data={"count":":.0f"}
+            hover_data={"count": ":.0f"}
         )
-        title = "Média por dia da semana (todos os meses)" if mes_escolhido=="Todos" else f"Média por dia da semana ({mes_escolhido})"
+        title = "Média por dia da semana (todos os meses)" if mes_escolhido == "Todos" else f"Média por dia da semana ({mes_escolhido})"
         fig_dow.update_layout(
             title=title,
             margin=dict(l=10, r=10, t=40, b=10),
             legend_title_text="Mês"
         )
         st.plotly_chart(fig_dow, use_container_width=True)
-
-
 
 st.markdown("---")
 
@@ -128,28 +128,29 @@ colM1, colM2, colM3 = st.columns(3)
 with colM1:
     start_hour = st.number_input("Hora de início", 0, 23, 8, key="dur_hour")
 with colM2:
-    weekend_label = st.selectbox("Fim de semana?", ["não","sim"], index=0, key="dur_weekend_select")
-    is_weekend = 1 if weekend_label=="sim" else 0
+    weekend_label = st.selectbox("Fim de semana?", ["não", "sim"], index=0, key="dur_weekend_select")
+    is_weekend = 1 if weekend_label == "sim" else 0
 with colM3:
-    rideable_type = st.selectbox("Tipo de bike", ["classic_bike","electric_bike","docked_bike"], index=0, key="dur_bike_select")
+    rideable_type = st.selectbox("Tipo de bike", ["classic_bike", "electric_bike", "docked_bike"], index=0,
+                                 key="dur_bike_select")
 
-model_dur_label = st.radio("Modelo (duração)", ["RF","XGB"], horizontal=True, key="dur_model_radio")
-model_dur = "xgb" if model_dur_label=="XGB" else "rf"
+model_dur_label = st.radio("Modelo (duração)", ["RF", "XGB"], horizontal=True, key="dur_model_radio")
+model_dur = "xgb" if model_dur_label == "XGB" else "rf"
 
 if st.button("Prever duração", key="btn_predict_duration"):
     try:
         payload = {"start_hour": int(start_hour), "is_weekend": int(is_weekend), "rideable_type": rideable_type}
         url = f"http://127.0.0.1:8000/predict/duration?model={model_dur}"
-        res = requests.post(url, json=payload, timeout=10).json()
+        res = requests.post(url, json=payload, timeout=60).json()
         if "error" in res:
             st.error(res["error"])
         else:
             # Converte segundos → minutos
             pred_min = res['predicted_duration_seconds'] / 60
             st.success(
-    f"Modelo: {res.get('model', model_dur_label)} | "
-    f"Duração prevista: {pred_min:.1f} min"
-)
+                f"Modelo: {res.get('model', model_dur_label)} | "
+                f"Duração prevista: {pred_min:.1f} min"
+            )
 
     except Exception as e:
         st.error(f"Erro na predição: {e}")
@@ -159,12 +160,12 @@ st.markdown("---")
 # ==== Mapa e ranking espacial com seletor de modelo ====
 st.subheader("Demanda prevista por estação (RF vs CatBoost)")
 
-dias_semana = ["segunda","terça","quarta","quinta","sexta","sábado","domingo"]
-meses = ["janeiro","fevereiro","março","abril","maio","junho",
-         "julho","agosto","setembro","outubro","novembro","dezembro"]
-binarios = ["não","sim"]  # ainda usamos para 'Feriado'
+dias_semana = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
+         "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+binarios = ["não", "sim"]  # ainda usamos para 'Feriado'
 
-colA, colB, colC, colE = st.columns([1,1,1,1])
+colA, colB, colC, colE = st.columns([1, 1, 1, 1])
 with colA:
     hour = st.number_input("Hora", 0, 23, 8, key="sp_hour")
 with colB:
@@ -181,8 +182,8 @@ with colE:
     is_holiday = 1 if holiday_label == "sim" else 0
 
 # seletor de modelo (mantido)
-model_spatial_label = st.radio("Modelo (espacial)", ["RF","CatBoost"], horizontal=True, key="sp_model_radio")
-model_spatial = "catboost" if model_spatial_label=="CatBoost" else "rf"
+model_spatial_label = st.radio("Modelo (espacial)", ["RF", "CatBoost"], horizontal=True, key="sp_model_radio")
+model_spatial = "catboost" if model_spatial_label == "CatBoost" else "rf"
 
 # ===== Ranking (tabela) =====
 try:
@@ -191,7 +192,7 @@ try:
         f"?hour={hour}&dow={dow}&month={month}&is_weekend={is_weekend2}&is_holiday_us={is_holiday}"
         f"&top_n=30&model={model_spatial}"
     )
-    rank = requests.get(url_rank, timeout=15).json()
+    rank = requests.get(url_rank, timeout=30).json()
     if isinstance(rank, dict) and "error" in rank:
         st.info(rank["error"])
     else:
@@ -201,7 +202,7 @@ try:
             df_rank["station_mean"] = df_rank["station_mean"].astype(float).round(1)
             st.dataframe(
                 df_rank.rename(columns={
-                    "station_id":"StationId","name":"Estação","pred_count":"Pred","station_mean":"Mean"
+                    "station_id": "StationId", "name": "Estação", "pred_count": "Pred", "station_mean": "Mean"
                 }),
                 use_container_width=True, height=360
             )
@@ -215,14 +216,14 @@ try:
         f"?hour={hour}&dow={dow}&month={month}&is_weekend={is_weekend2}&is_holiday_us={is_holiday}"
         f"&model={model_spatial}"
     )
-    gj = requests.get(api, timeout=15).json()
+    gj = requests.get(api, timeout=30).json()
     feats = gj.get("features", [])
     if not feats:
-        st.info(gj.get("error","Sem features (treine e rode o pipeline espacial)."))
+        st.info(gj.get("error", "Sem features (treine e rode o pipeline espacial)."))
     else:
         dfp = pd.DataFrame([{
             "station_id": f["properties"]["station_id"],
-            "name": f["properties"].get("name",""),
+            "name": f["properties"].get("name", ""),
             "pred_count": f["properties"]["pred_count"],
             "station_mean": f["properties"]["station_mean"],
             "lat": f["geometry"]["coordinates"][1],
@@ -249,7 +250,6 @@ try:
 except Exception as e:
     st.error(f"Erro ao carregar mapa: {e}")
 
-
 st.markdown("---")
 
 # ==== Perfis de uso (clusters) ====
@@ -258,7 +258,7 @@ st.subheader("Perfis de uso (clusters)")
 mes_chosen = st.selectbox("Filtrar mês (clusters)", ["Todos"] + meses, index=0, key="clusters_month_select")
 
 try:
-    resp = requests.get("http://127.0.0.1:8000/cluster/summary?sample_size=120000", timeout=20).json()
+    resp = requests.get("http://127.0.0.1:8000/cluster/summary?sample_size=120000", timeout=30).json()
     if "error" in resp:
         st.info(resp["error"])
     else:
@@ -266,29 +266,32 @@ try:
         colP1, colP2 = st.columns(2)
         with colP1:
             st.markdown("**Distribuição de clusters**")
-            fig_pie = px.pie(profiles, values="share", names="cluster_label", title="Participação por cluster", hole=0.4)
+            fig_pie = px.pie(profiles, values="share", names="cluster_label", title="Participação por cluster",
+                             hole=0.4)
             st.plotly_chart(fig_pie, use_container_width=True)
         with colP2:
             st.markdown("**Resumo de métricas por cluster**")
-            prof_show = profiles[["cluster_label","n","share","avg_duration","avg_distance","weekend_rate","avg_hour"]].copy()
-            prof_show["share"] = (prof_show["share"]*100).round(1).astype(str)+"%"
+            prof_show = profiles[
+                ["cluster_label", "n", "share", "avg_duration", "avg_distance", "weekend_rate", "avg_hour"]].copy()
+            prof_show["share"] = (prof_show["share"] * 100).round(1).astype(str) + "%"
             prof_show["avg_duration"] = prof_show["avg_duration"].round(0).astype(int)
             prof_show["avg_distance"] = prof_show["avg_distance"].round(2)
-            prof_show["weekend_rate"] = (prof_show["weekend_rate"]*100).round(1).astype(str)+"%"
+            prof_show["weekend_rate"] = (prof_show["weekend_rate"] * 100).round(1).astype(str) + "%"
             prof_show["avg_hour"] = prof_show["avg_hour"].round(1)
             st.dataframe(prof_show.rename(columns={
-                "cluster_label":"Cluster",
-                "n":"# amostras",
-                "share":"% do total",
-                "avg_duration":"Duração média (s)",
-                "avg_distance":"Distância média (km)",
-                "weekend_rate":"% fim de semana",
-                "avg_hour":"Hora média"
+                "cluster_label": "Cluster",
+                "n": "# amostras",
+                "share": "% do total",
+                "avg_duration": "Duração média (s)",
+                "avg_distance": "Distância média (km)",
+                "weekend_rate": "% fim de semana",
+                "avg_hour": "Hora média"
             }), use_container_width=True)
 
     # Dispersão duração × distância colorida por cluster (amostra)
     # Para simplificar, vamos buscar do DB e aplicar o modelo salvo localmente
     from sqlalchemy import create_engine as _create_engine
+
     engine2 = _create_engine("sqlite:///data/citibike.db")
     q = """
     SELECT duration_sec, hour, dow, is_weekend, member_casual, rideable_type,
@@ -298,26 +301,29 @@ try:
     """
     dfd = pd.read_sql(q, engine2)
     if mes_chosen != "Todos":
-        dfd = dfd[dfd["month"] == (meses.index(mes_chosen)+1)]
+        dfd = dfd[dfd["month"] == (meses.index(mes_chosen) + 1)]
     if len(dfd) > 20000:
         dfd = dfd.sample(20000, random_state=42)
 
+
     def haversine_km(lat1, lon1, lat2, lon2):
-        lat1, lon1, lat2, lon2 = map(np.radians, [lat1,lon1,lat2,lon2])
+        lat1, lon1, lat2, lon2 = map(np.radians, [lat1, lon1, lat2, lon2])
         dlat = lat2 - lat1
         dlon = lon2 - lon1
-        a = np.sin(dlat/2.0)**2 + np.cos(lat1)*np.cos(lat2)*np.sin(dlon/2.0)**2
+        a = np.sin(dlat / 2.0) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon / 2.0) ** 2
         c = 2 * np.arcsin(np.sqrt(a))
         return 6371.0 * c
-    dfd["distance_km"] = haversine_km(dfd["start_lat"],dfd["start_lng"],dfd["end_lat"],dfd["end_lng"])
 
-    dfd["hour_sin"] = np.sin(2*np.pi*dfd["hour"]/24)
-    dfd["hour_cos"] = np.cos(2*np.pi*dfd["hour"]/24)
+
+    dfd["distance_km"] = haversine_km(dfd["start_lat"], dfd["start_lng"], dfd["end_lat"], dfd["end_lng"])
+
+    dfd["hour_sin"] = np.sin(2 * np.pi * dfd["hour"] / 24)
+    dfd["hour_cos"] = np.cos(2 * np.pi * dfd["hour"] / 24)
 
     cats = []
-    for col in ["member_casual","rideable_type"]:
+    for col in ["member_casual", "rideable_type"]:
         cats.append(pd.get_dummies(dfd[col].astype("category"), prefix=col, drop_first=False))
-    dfX = pd.concat([dfd.drop(columns=["member_casual","rideable_type"]), *cats], axis=1)
+    dfX = pd.concat([dfd.drop(columns=["member_casual", "rideable_type"]), *cats], axis=1)
 
     meta = json.load(open("ml/feature_meta/cluster_meta.json"))
     scaler = joblib.load("ml/models/cluster_scaler.pkl")
@@ -336,8 +342,8 @@ try:
     fig_sc = px.scatter(
         dfd, x="distance_km", y="duration_sec", color="cluster_label",
         opacity=0.6,
-        labels={"distance_km":"Distância (km)","duration_sec":"Duração (s)","cluster_label":"Cluster"},
-        hover_data=["hour","dow","is_weekend"]
+        labels={"distance_km": "Distância (km)", "duration_sec": "Duração (s)", "cluster_label": "Cluster"},
+        hover_data=["hour", "dow", "is_weekend"]
     )
     st.plotly_chart(fig_sc, use_container_width=True)
 
@@ -352,6 +358,7 @@ from sklearn.metrics import silhouette_samples, silhouette_score
 from sklearn.decomposition import PCA
 import joblib, json
 
+
 @st.cache_resource(show_spinner=False)
 def _load_cluster_artifacts():
     meta = json.load(open("ml/feature_meta/cluster_meta.json"))
@@ -359,8 +366,9 @@ def _load_cluster_artifacts():
     kmeans = joblib.load("ml/models/cluster_kmeans.pkl")
     return meta, scaler, kmeans
 
+
 @st.cache_data(show_spinner=True)
-def _sample_trips_for_sep(limit_rows=120_000):
+def _sample_trips_for_sep(limit_rows=20_000):
     q = f"""
     SELECT duration_sec, hour, dow, is_weekend, member_casual, rideable_type,
            start_lat, start_lng, end_lat, end_lng, month
@@ -372,13 +380,15 @@ def _sample_trips_for_sep(limit_rows=120_000):
     with engine.connect() as con:
         return pd.read_sql(q, con)
 
+
 def _haversine_km(lat1, lon1, lat2, lon2):
-    lat1, lon1, lat2, lon2 = map(np.radians, [lat1,lon1,lat2,lon2])
+    lat1, lon1, lat2, lon2 = map(np.radians, [lat1, lon1, lat2, lon2])
     dlat = lat2 - lat1
     dlon = lon2 - lon1
-    a = np.sin(dlat/2.0)**2 + np.cos(lat1)*np.cos(lat2)*np.sin(dlon/2.0)**2
+    a = np.sin(dlat / 2.0) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon / 2.0) ** 2
     c = 2 * np.arcsin(np.sqrt(a))
     return 6371.0 * c
+
 
 @st.cache_data(show_spinner=True)
 def _compute_sep_artifacts(sample_rows=80000, use_umap=False):
@@ -389,13 +399,13 @@ def _compute_sep_artifacts(sample_rows=80000, use_umap=False):
 
     # Features iguais ao treino
     df = df.copy()
-    df["distance_km"] = _haversine_km(df["start_lat"],df["start_lng"],df["end_lat"],df["end_lng"]).fillna(0)
-    df["hour_sin"] = np.sin(2*np.pi*df["hour"]/24)
-    df["hour_cos"] = np.cos(2*np.pi*df["hour"]/24)
+    df["distance_km"] = _haversine_km(df["start_lat"], df["start_lng"], df["end_lat"], df["end_lng"]).fillna(0)
+    df["hour_sin"] = np.sin(2 * np.pi * df["hour"] / 24)
+    df["hour_cos"] = np.cos(2 * np.pi * df["hour"] / 24)
     cats = []
-    for col in ["member_casual","rideable_type"]:
+    for col in ["member_casual", "rideable_type"]:
         cats.append(pd.get_dummies(df[col].astype("category"), prefix=col, drop_first=False))
-    dff = pd.concat([df.drop(columns=["member_casual","rideable_type"]), *cats], axis=1)
+    dff = pd.concat([df.drop(columns=["member_casual", "rideable_type"]), *cats], axis=1)
 
     # Alinha colunas ao treino de clusters
     feat_cols = meta["feature_cols"]
@@ -422,8 +432,8 @@ def _compute_sep_artifacts(sample_rows=80000, use_umap=False):
     pca = PCA(n_components=2, random_state=42)
     emb = pca.fit_transform(Xs)
     df_pca = pd.DataFrame({
-        "pca1": emb[:,0],
-        "pca2": emb[:,1],
+        "pca1": emb[:, 0],
+        "pca2": emb[:, 1],
         "cluster_label": cluster_label,
         "duration_sec": df["duration_sec"].values,
         "distance_km": df["distance_km"].values,
@@ -436,12 +446,12 @@ def _compute_sep_artifacts(sample_rows=80000, use_umap=False):
     df_umap = None
     if use_umap:
         try:
-            
+
             reducer = umap.UMAP(n_components=2, random_state=42, n_neighbors=30, min_dist=0.1)
             emb_u = reducer.fit_transform(Xs)
             df_umap = pd.DataFrame({
-                "u1": emb_u[:,0],
-                "u2": emb_u[:,1],
+                "u1": emb_u[:, 0],
+                "u2": emb_u[:, 1],
                 "cluster_label": cluster_label,
                 "duration_sec": df["duration_sec"].values,
                 "distance_km": df["distance_km"].values,
@@ -458,24 +468,32 @@ def _compute_sep_artifacts(sample_rows=80000, use_umap=False):
 
 
 with st.expander("🔎 Distribuição de features"):
-    feat = st.selectbox("Selecione a feature numérica", ["duration_sec","distance_km","hour"], index=0)
-    color_by = st.selectbox("Colorir por", ["member_casual","rideable_type","is_weekend_label"], index=0)
+    feat = st.selectbox("Selecione a feature numérica", ["duration_sec", "distance_km", "hour"], index=0)
+    color_by = st.selectbox("Colorir por", ["member_casual", "rideable_type", "is_weekend_label"], index=0)
 
     # puxar do SQLite rapidamente (pode reaproveitar funções do script)
     import numpy as np, pandas as pd
     from sqlalchemy import create_engine as _eng
+
     engine2 = _eng("sqlite:///data/citibike.db")
-    q = "SELECT duration_sec, hour, dow, month, is_weekend, member_casual, rideable_type, start_lat, start_lng, end_lat, end_lng FROM trips LIMIT 200000"
+    q = "SELECT duration_sec, hour, dow, month, is_weekend, member_casual, rideable_type, start_lat, start_lng, end_lat, end_lng FROM trips LIMIT 20000"
     dfx = pd.read_sql(q, engine2)
+
+
     # calc distância e labels (mesmo que no script)
-    def _hav(a,b,c,d):
-        a,b,c,d = map(np.radians,[a,b,c,d]); da=c-a; db=d-b
-        A=np.sin(da/2)**2 + np.cos(a)*np.cos(c)*np.sin(db/2)**2
-        return 6371*2*np.arcsin(np.sqrt(A))
-    dfx["distance_km"]=_hav(dfx["start_lat"],dfx["start_lng"],dfx["end_lat"],dfx["end_lng"]).fillna(0)
-    dfx["is_weekend_label"]=dfx["is_weekend"].map({0:"não",1:"sim"})
+    def _hav(a, b, c, d):
+        a, b, c, d = map(np.radians, [a, b, c, d]);
+        da = c - a;
+        db = d - b
+        A = np.sin(da / 2) ** 2 + np.cos(a) * np.cos(c) * np.sin(db / 2) ** 2
+        return 6371 * 2 * np.arcsin(np.sqrt(A))
+
+
+    dfx["distance_km"] = _hav(dfx["start_lat"], dfx["start_lng"], dfx["end_lat"], dfx["end_lng"]).fillna(0)
+    dfx["is_weekend_label"] = dfx["is_weekend"].map({0: "não", 1: "sim"})
 
     import plotly.express as px
+
     fig = px.histogram(dfx, x=feat, color=color_by, nbins=60, marginal="rug", opacity=0.8)
-    fig.update_layout(margin=dict(l=10,r=10,t=10,b=10))
+    fig.update_layout(margin=dict(l=10, r=10, t=10, b=10))
     st.plotly_chart(fig, use_container_width=True)

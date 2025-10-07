@@ -25,16 +25,20 @@ Coloque em `~/.kaggle/kaggle.json` (Linux/Mac) ou `C:\Users\SEU_USUARIO\.kaggle\
 
 ## Pipeline
 ```bash
-# 1) Baixar dataset
+
+# 1) Baixar dataset do Kaggle
 python pipelines/ingest_kaggle.py
 
-# 2) Carregar no SQLite + enriquecer
+# 2) Carregar no SQLite + enriquecer colunas derivadas
 python pipelines/load_to_sqlite.py --chunksize 200000
 
 # 3) Construir marts espaciais (estações, demanda por hora)
 python pipelines/build_spatial_marts.py
 
-# 4) Treinar modelos
+# 4) Gerar amostras e pré-processar dados para dashboards e modelos
+python pipelines/preprocess.py --sample-size 100000
+
+# 5) Treinar modelos
 python ml/train_timeseries.py --freq H
 python ml/train_timeseries.py --freq D
 python ml/train_duration.py
@@ -43,19 +47,19 @@ python ml/train_clusters.py
 python ml/train_duration_xgb.py
 python ml/train_spatial_catboost.py
 
-# 5) Valide os modelos
+# 6) Validar modelos
 python ml/validate_models.py
 
-# 6) Gere os gráficos
+# 7) Gerar gráficos analíticos
 python ml/plots/separability_clusters.py
 python ml/plots/feature_distributions.py
 python ml/plots/feature_importance_and_correlation.py
 python ml/plots/spatial_roc.py
 
-# 7) API
+# 8) API de previsões
 uvicorn app.main:app --reload
 
-# 8) Dashboard
+# 9) Dashboard (carrega arquivos pré-computados)
 streamlit run dashboard/app.py
 ```
 

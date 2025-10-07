@@ -93,7 +93,7 @@ def predict_duration(req: DurationRequest, model: str = Query(default="rf", patt
         model_path = "ml/models/duration_xgb.pkl"
         meta_path  = "ml/feature_meta/duration_xgb.json"
     else:
-        model_path = "ml/models/duration.pkl"
+        model_path = "ml/models/duration_rf.pkl"
         meta_path  = "ml/feature_meta/duration.json"
 
     if not os.path.exists(model_path):
