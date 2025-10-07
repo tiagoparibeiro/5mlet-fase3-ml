@@ -1,0 +1,37 @@
+python ml/train_timeseries.py --freq H
+Fold 1 RMSE=21.81
+Fold 2 RMSE=16.37
+Fold 3 RMSE=14.08
+Fold 4 RMSE=17.90
+Fold 5 RMSE=6.26
+Salvo ml/models/trips_H.pkl (best RMSE=6.26)
+
+python ml/train_timeseries.py --freq D
+Fold 1 RMSE=725.06
+Fold 2 RMSE=329.02
+Fold 3 RMSE=322.46
+Fold 4 RMSE=617.15
+Fold 5 RMSE=304.27
+Salvo ml/models/trips_D.pkl (best RMSE=304.27)
+
+python ml/train_duration.py
+MAE=503.2s  R2=0.066
+
+python ml/train_spatial.py
+Spatial demand RMSE=0.42 trips
+
+python ml/train_duration_xgb.py
+[XGB] MAE=502.8s  R2=0.063
+
+python ml/train_spatial_catboost.py
+[CatBoost] Spatial demand RMSE=0.38 trips
+
+python ml/train_clusters.py
+Treinando clusters com 200000 viagens
+Silhouette KMeans (k=3): 0.271
+
+python ml/new_duration.py 
+[RF] RMSE=621.14 | MAE=339.49 | n_test=193167
+Modelo RF salvo.
+[XGB] RMSE=577.92 | MAE=307.64 | n_test=193167
+Modelo XGB salvo.
